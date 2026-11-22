@@ -271,6 +271,30 @@ The view is the tabs and nothing else. An `AdwTabBar` or an
 `view` property, for which there is
 [`reference`](../attributes/properties.md).
 
+### The page that is showing
+
+A tab view shows one page at a time, and a patch touches the widget in
+that page alone. A program with twenty-four sheets open patches one
+grid per render rather than twenty-four. The markup of the others is
+never built, because it is a thunk nobody forces.
+
+A page is brought up to date as it comes up for showing. The markup
+selecting it does that, and so does somebody clicking its tab, there
+and then rather than at the next render. So a program that does not
+watch `onSelected` still shows what its markup says.
+
+A page is patched against the markup it was last patched against.
+That is not the render before, for a page the renders skipped. The ones
+in between need no replaying, because a patch is a difference between
+two markups rather than a list of steps.
+
+Two things follow that are worth knowing. The title of a tab is set on
+every render whether its page is showing or not, because a tab shows
+its title either way. And the handlers on a page that is not showing
+are the ones of the render it was last patched in. They are made again
+as the page comes up, before anybody can reach the widgets they sit
+on.
+
 ### The tab bar
 
 An `AdwTabBar` shows the tabs of a view it does not hold, so the two are

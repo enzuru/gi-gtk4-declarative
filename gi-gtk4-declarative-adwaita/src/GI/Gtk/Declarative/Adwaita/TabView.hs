@@ -17,9 +17,33 @@
 --     }
 -- @
 --
--- A tab that keeps its key keeps its page, and its widget is patched
--- like any other. A key that is new is appended, a key that is gone is
--- closed, and the pages are put in the order the vector is in.
+-- A tab that keeps its key keeps its page. A key that is new is
+-- appended, a key that is gone is closed, and the pages are put in the
+-- order the vector is in.
+--
+-- == The page that is showing
+--
+-- A tab view shows one page at a time, and a patch touches the widget
+-- in that page alone. Twenty-four sheets open is one grid patched per
+-- render rather than twenty-four, and the markup of the others is
+-- never built, because it is a thunk nobody forces.
+--
+-- A page is brought up to date as it comes up for showing: the markup
+-- selecting it does that, and so does somebody clicking its tab, there
+-- and then rather than at the next render. A program that does not
+-- watch 'onSelected' therefore still shows what its markup says.
+--
+-- A page is patched against the markup it was last patched against,
+-- which it carries. That is not the render before, for a page the
+-- renders skipped, and the ones in between need no replaying: a patch
+-- is a difference between two markups rather than a list of steps.
+--
+-- Two things follow. A tab's title is set on every render whether its
+-- page is showing or not, because a tab shows its title either way.
+-- And the widget in a page keeps its handlers between renders, the way
+-- a row of a model view does, so they are the handlers of the render
+-- the page was last patched in. They are made again as the page comes
+-- up, before anybody can reach the widgets they sit on.
 --
 -- The view is the tabs and nothing else: an @AdwTabBar@ or an
 -- @AdwTabOverview@ is a widget of its own, pointed at this one with
@@ -50,9 +74,7 @@ import           Control.Exception              ( finally )
 import           Control.Monad                  ( unless
                                                 , when
                                                 )
-import           Data.Foldable                  ( fold
-                                                , for_
-                                                )
+import           Data.Foldable                  ( for_ )
 import           Data.Int                       ( Int32 )
 import           Data.IORef
 import           Data.Maybe                     ( isNothing )
@@ -147,12 +169,31 @@ tabView attributes params = fromWidget (TabView attributes params id)
 -- What the view keeps between renders
 --
 
--- | One tab as it stands: the page GTK holds, and the state of the
--- widget in it.
+-- | Markup from some render, with the event type it was read as
+-- hidden.
+--
+-- A page that is not showing is not patched, so the markup its widget
+-- was last patched against is not this render's and not the render
+-- before's either. It is kept here instead, and a page that comes up
+-- for showing is patched against it however many renders ago it was.
+data Drawn where
+  Drawn ::Widget drawn -> Drawn
+
+-- | One tab as it stands: the page GTK holds, the state of the widget
+-- in it, and what that widget was last drawn from.
 data TabRecord = TabRecord
-  { recordKey   :: Text
-  , recordPage  :: Adw.TabPage
-  , recordState :: SomeState
+  { recordKey     :: Text
+  , recordPage    :: Adw.TabPage
+  , recordState   :: SomeState
+  , recordDrawn   :: Drawn
+  -- ^ The markup the widget in this page was last patched against.
+  , recordCurrent :: Bool
+  -- ^ Whether that markup is the one this render asked for. False for
+  -- a page that was not showing when the render happened.
+  , recordCancel  :: IO ()
+  -- ^ Disconnects the handlers of the widget in this page. A page
+  -- keeps its handlers between renders, the way a row of a model view
+  -- does.
   }
 
 -- | The handlers of the render that is showing. Kept in a reference,
@@ -186,6 +227,10 @@ data TabViewState event = TabViewState
   -- not news to the program that asked for it.
   , stateSelected :: IORef (Maybe Text)
   -- ^ The last selection this markup asked for.
+  , stateTabs     :: IORef (Vector (Tab event))
+  -- ^ The tabs of the newest render, for the moments that are not a
+  -- render: somebody selecting a tab brings its page up to date there
+  -- and then, and this is the markup it is brought up to.
   }
 
 newTabViewState :: TabViewParams event -> IO (TabViewState event)
@@ -197,6 +242,7 @@ newTabViewState params =
     <*> newIORef mempty
     <*> newIORef False
     <*> newIORef Nothing
+    <*> newIORef (tabs params)
 
 noSink :: event -> IO ()
 noSink _ = pure ()
@@ -227,14 +273,14 @@ instance Patchable TabView where
     state <- newTabViewState params
     connectSignals view state
     quietly state $ do
-      applyTabs view state mempty (tabs params)
+      applyTabs view state (tabs params)
       applySelection view state (selected params)
     runAfterCreated view attributes
 
     pure
       (SomeState (StateTreeWidget (StateTreeNode view collected state slots)))
 
-  patch (SomeState (st :: StateTree stateType w1 c1 e1 cs)) (TabView oldAttributes oldParams _) new@(TabView (newAttributes :: Vector (Attribute Adw.TabView inner)) newParams _)
+  patch (SomeState (st :: StateTree stateType w1 c1 e1 cs)) (TabView oldAttributes _oldParams _) new@(TabView (newAttributes :: Vector (Attribute Adw.TabView inner)) newParams _)
     = case (st, eqT @w1 @Adw.TabView, eqT @cs @(TabViewState inner)) of
       (StateTreeWidget top, Just Refl, Just Refl) ->
         let oldCollected      = stateTreeCollectedAttributes top
@@ -257,10 +303,14 @@ instance Patchable TabView where
                 resolveReferences view newAttributes
 
                 writeIORef (stateHandlers state) (handlersOf newParams)
+                writeIORef (stateTabs state)     (tabs newParams)
                 quietly state $ do
                   answerPending view state newParams
-                  applyTabs view state (tabs oldParams) (tabs newParams)
+                  applyTabs view state (tabs newParams)
                   applySelection view state (selected newParams)
+                  -- Last, because the page that is showing is the one
+                  -- the two calls above have settled on.
+                  patchShowing view state (tabs newParams)
 
                 pure
                   (SomeState
@@ -278,7 +328,7 @@ instance Patchable TabView where
 --
 
 instance EventSource TabView where
-  subscribe (TabView (attributes :: Vector (Attribute Adw.TabView inner)) params toEvent) (SomeState (st :: StateTree stateType w c e cs)) cb
+  subscribe (TabView (attributes :: Vector (Attribute Adw.TabView inner)) _params toEvent) (SomeState (st :: StateTree stateType w c e cs)) cb
     = case (st, eqT @cs @(TabViewState inner)) of
       (StateTreeWidget top, Just Refl) -> do
         let state = stateTreeCustomState top
@@ -287,20 +337,17 @@ instance EventSource TabView where
         view      <- Gtk.unsafeCastTo Adw.TabView (stateTreeWidget top)
         handlers' <- addSignalHandlers sink view attributes
         slots     <- subscribeSlots (stateTreeSlots top) attributes sink
-        records   <- readIORef (stateRecords state)
-        children  <- fold <$> traverse (subscribeTab sink records) (tabs params)
+        -- The widget in a page keeps its handlers between renders, and
+        -- reports through this sink, so there is nothing to subscribe
+        -- to here. What the cancellation below does is close the sink:
+        -- a page goes on holding its handlers and they report
+        -- nowhere, which is what the model views do with their rows.
         pure
           (  handlers'
           <> slots
-          <> children
           <> fromCancellation (writeIORef (stateSink state) noSink)
           )
       _ -> pure mempty
-   where
-    subscribeTab sink records tab =
-      case Vector.find ((== tabKey tab) . recordKey) records of
-        Just record -> subscribe (tabChild tab) (recordState record) sink
-        Nothing     -> pure mempty
 
 --
 -- The signals
@@ -317,6 +364,13 @@ connectSignals view state = do
         emit state (Just (make keys))
   _ <- Gtk.on view (Gtk.PropertyNotify #selectedPage) $ \_pspec ->
     unlessQuiet state $ do
+      -- Somebody has chosen a page this library did not choose, and
+      -- the page they chose may be behind: the patch that skipped it
+      -- is why this widget is quick. So it is brought up to the newest
+      -- markup here, before anything is reported, and a program that
+      -- does not listen for a selection still shows what it says.
+      wanted <- readIORef (stateTabs state)
+      quietly state (patchShowing view state wanted)
       handlers <- readIORef (stateHandlers state)
       for_ (handleSelected handlers) $ \make -> do
         page    <- Adw.tabViewGetSelectedPage view
@@ -388,8 +442,11 @@ answerPending view state params = do
   writeIORef (statePending state) (Vector.filter (isNothing . answer) pending)
   for_ pending $ \asked@(key, page) -> for_ (answer asked) $ \said -> do
     Adw.tabViewClosePageFinish view page said
-    when said $ modifyIORef' (stateRecords state)
-                             (Vector.filter ((/= key) . recordKey))
+    when said $ do
+      records <- readIORef (stateRecords state)
+      for_ (Vector.find ((== key) . recordKey) records) recordCancel
+      writeIORef (stateRecords state)
+                 (Vector.filter ((/= key) . recordKey) records)
  where
   wanted key = Vector.elem key (fmap tabKey (tabs params))
   answer (key, _) = case closeAnswer params of
@@ -399,21 +456,20 @@ answerPending view state params = do
 
 -- | Bring the pages in line with the tabs asked for.
 --
--- A tab that keeps its key keeps its page, so the widget in it is
--- patched where it stands. A key that is new is appended, and a key
--- that is gone is closed without asking anybody, because the markup
--- has already said so.
+-- A tab that keeps its key keeps its page, a key that is new is
+-- appended, and a key that is gone is closed without asking anybody,
+-- because the markup has already said so. The pages end up in the
+-- order the vector is in.
+--
+-- The widget inside a page that was already there is not patched here.
+-- 'patchShowing' does that, for the one page that is showing.
 applyTabs
-  :: Adw.TabView
-  -> TabViewState event
-  -> Vector (Tab before)
-  -> Vector (Tab event)
-  -> IO ()
-applyTabs view state before wanted = do
+  :: Adw.TabView -> TabViewState event -> Vector (Tab event) -> IO ()
+applyTabs view state wanted = do
   records <- readIORef (stateRecords state)
   let wantedKeys = fmap tabKey wanted
       isWanted r = Vector.elem (recordKey r) wantedKeys
-  for_ (Vector.filter (not . isWanted) records) (closePage view . recordPage)
+  for_ (Vector.filter (not . isWanted) records) (dropPage view)
   let kept = Vector.filter isWanted records
   made <- traverse (place kept) wanted
   writeIORef (stateRecords state) made
@@ -427,36 +483,125 @@ applyTabs view state before wanted = do
     () <$ Adw.tabViewReorderPage view page (fromIntegral index :: Int32)
 
   place kept tab = case Vector.find ((== tabKey tab) . recordKey) kept of
-    Nothing     -> newTab view (tabKey tab) (tabTitle tab) (tabChild tab)
+    Nothing     -> newTab view state (tabKey tab) (tabTitle tab) (tabChild tab)
+    -- A title is read off the tab rather than the page, so every tab
+    -- has one set whether it is showing or not.
     Just record -> do
       Adw.tabPageSetTitle (recordPage record) (tabTitle tab)
-      case Vector.find ((== tabKey tab) . tabKey) before of
-        -- A tab whose key is in the view but not in the markup that
-        -- built it. Nothing to patch against, so it is made again.
-        Nothing -> do
-          closePage view (recordPage record)
-          newTab view (tabKey tab) (tabTitle tab) (tabChild tab)
-        Just old -> case patch (recordState record) (tabChild old) (tabChild tab) of
-          Keep     -> pure record
-          Modify f -> do
-            state' <- f
-            pure record { recordState = state' }
-          -- A page holds the widget it was made with, so a widget that
-          -- has to be replaced is a page that has to be made again.
-          Replace f -> do
-            closePage view (recordPage record)
-            made <- f
-            page <- Adw.tabViewAppend view =<< someStateWidget made
-            Adw.tabPageSetTitle page (tabTitle tab)
-            pure record { recordPage = page, recordState = made }
+      pure record { recordCurrent = False }
+
+-- | Patch the widget in the page that is showing, and in no other.
+--
+-- A tab view shows one page at a time, and a page that is not showing
+-- cannot change anything a person can see until it is. So the markup
+-- of the others is left alone, which costs nothing rather than costing
+-- less: `tabChild` is a thunk, and markup that is never patched is
+-- never built.
+--
+-- The page is patched against the markup it was last patched against,
+-- out of its own record, which is not the render before for a page
+-- that has been away for a few of them.
+patchShowing
+  :: Adw.TabView -> TabViewState event -> Vector (Tab event) -> IO ()
+patchShowing view state wanted = do
+  showing <- Adw.tabViewGetSelectedPage view
+  for_ showing $ \page -> do
+    records <- readIORef (stateRecords state)
+    for_ (Vector.findIndex ((== page) . recordPage) records) $ \index -> do
+      let record = records Vector.! index
+      unless (recordCurrent record)
+        $ for_ (Vector.find ((== recordKey record) . tabKey) wanted)
+        $ \tab -> do
+            record' <- patchPage view state index record tab
+            modifyIORef' (stateRecords state)
+                         (\current -> current Vector.// [(index, record')])
+
+-- | Bring one page up to the markup given, and connect the handlers of
+-- what comes out.
+patchPage
+  :: Adw.TabView
+  -> TabViewState event
+  -> Int
+  -> TabRecord
+  -> Tab event
+  -> IO TabRecord
+patchPage view state index record tab = case recordDrawn record of
+  Drawn before -> do
+    recordCancel record
+    case patch (recordState record) before (tabChild tab) of
+      Keep     -> drawn (recordState record) (recordPage record)
+      Modify f -> do
+        state' <- f
+        drawn state' (recordPage record)
+      -- A page holds the widget it was made with, so a widget that has
+      -- to be replaced is a page that has to be made again. It takes
+      -- the place of the one it replaces, and the showing of it.
+      Replace f -> do
+        closePage view (recordPage record)
+        made <- f
+        page <- Adw.tabViewAppend view =<< someStateWidget made
+        Adw.tabPageSetTitle page (tabTitle tab)
+        _    <- Adw.tabViewReorderPage view page (fromIntegral index :: Int32)
+        Adw.tabViewSetSelectedPage view page
+        drawn made page
+ where
+  drawn state' page = do
+    cancel' <- subscribePage state (tabChild tab) state'
+    pure record { recordPage    = page
+                , recordState   = state'
+                , recordDrawn   = Drawn (tabChild tab)
+                , recordCurrent = True
+                , recordCancel  = cancel'
+                }
 
 -- | A page holding a widget of its own.
-newTab :: Adw.TabView -> Text -> Text -> Widget event -> IO TabRecord
-newTab view key title child = do
-  made <- create child
-  page <- Adw.tabViewAppend view =<< someStateWidget made
+newTab
+  :: Adw.TabView
+  -> TabViewState event
+  -> Text
+  -> Text
+  -> Widget event
+  -> IO TabRecord
+newTab view state key title child = do
+  made    <- create child
+  page    <- Adw.tabViewAppend view =<< someStateWidget made
   Adw.tabPageSetTitle page title
-  pure TabRecord { recordKey = key, recordPage = page, recordState = made }
+  cancel' <- subscribePage state child made
+  pure TabRecord { recordKey     = key
+                 , recordPage    = page
+                 , recordState   = made
+                 , recordDrawn   = Drawn child
+                 , recordCurrent = True
+                 , recordCancel  = cancel'
+                 }
+
+-- | Connect the handlers of the widget in a page.
+--
+-- A page keeps its handlers between renders, the way a row of a model
+-- view does, and they report through the view's own sink: a reference
+-- that holds a no-op until somebody subscribes to the view, and holds
+-- one again when they cancel. So a page that is brought up to date in
+-- a callback of GTK's is live from that moment rather than from the
+-- next render.
+--
+-- A page that is not showing keeps the handlers of the render it was
+-- last patched in. They are a render or more old, which is sound while
+-- nobody can reach the widget they are on, and they are made again
+-- when the page comes up for showing.
+subscribePage
+  :: TabViewState event -> Widget event -> SomeState -> IO (IO ())
+subscribePage state child drawn = do
+  subscription <- subscribe
+    child
+    drawn
+    (\event -> readIORef (stateSink state) >>= ($ event))
+  pure (cancel subscription)
+
+-- | Take a page away: its handlers first, then the page.
+dropPage :: Adw.TabView -> TabRecord -> IO ()
+dropPage view record = do
+  recordCancel record
+  closePage view (recordPage record)
 
 -- | Take a page away. This runs while the view is quiet, so the close
 -- goes through rather than being asked about.

@@ -55,6 +55,20 @@ buttonTabs items =
     title
     (widget Gtk.ToggleButton [#label := title, on #toggled (Pressed key)])
 
+-- | Tabs holding a button each, whose event says which render drew
+-- it, so a page that was patched again can be told from one that was
+-- left alone.
+stampedTabs :: Text -> [(Text, Text)] -> TabViewParams Event
+stampedTabs stamp items =
+  defaultTabViewParams { tabs = Vector.fromList (map each items) }
+ where
+  each (key, title) = Tab
+    key
+    title
+    (widget Gtk.ToggleButton
+            [#label := title, on #toggled (Pressed (key <> stamp))]
+    )
+
 asking :: TabViewParams Event -> TabViewParams Event
 asking params = params { onClosePage = Just Closing }
 
@@ -106,6 +120,27 @@ eachPage view f = do
   count <- Adw.tabViewGetNPages view
   traverse (\index -> f =<< Adw.tabViewGetNthPage view index)
            [0 .. count - 1 :: Int32]
+
+-- | What the widget in each page says, in the order the view has
+-- them. A page that was not patched still says what it said.
+pageLabels :: Adw.TabView -> IO [Text]
+pageLabels view = do
+  children <- pageChildren view
+  labels   <- traverse (Gtk.castTo Gtk.Label) children
+  traverse (maybe (pure "not a label") (`Gtk.get` #label)) labels
+
+-- | Select the page at this position, which is what clicking its tab
+-- does. No render follows it.
+selectPage :: Adw.TabView -> Int32 -> IO ()
+selectPage view position = do
+  page <- Adw.tabViewGetNthPage view position
+  Adw.tabViewSetSelectedPage view page
+
+-- | The same, for a test that is not already on the main loop's
+-- thread. Calling this from inside an action that 'renderTabs' runs
+-- waits for the loop from the loop, which waits for ever.
+selectFromTheTab :: Adw.TabView -> Int32 -> IO ()
+selectFromTheTab view = runUI . selectPage view
 
 -- | Close the page at this position, the way the close button on a tab
 -- does. Clicking that button cannot be made to happen from code, and
@@ -415,6 +450,121 @@ prop_mapped_tabs_emit_mapped_events = withTests 1 . property $ do
       Gtk.windowDestroy window
     pure events
   events === [Wrapped (Pressed "a")]
+
+-- * The page that is showing, and the ones that are not
+
+-- | A tab view shows one page at a time, so a patch touches the widget
+-- in that page and no other. Twenty-four sheets open is then one grid
+-- patched per render rather than twenty-four.
+--
+-- The title of a tab is set either way, because a tab shows its title
+-- whether its page is up or not.
+prop_a_page_that_is_not_showing_is_not_patched = withTests 1 . property $ do
+  (titles, labels) <- evalIO $ renderTabs
+    [ markup (labelTabs [("a", "First"), ("b", "Second")])
+    , markup (labelTabs [("a", "Edited"), ("b", "Changed")])
+    ]
+    (\view -> (,) <$> pageTitles view <*> pageLabels view)
+  titles === ["Edited", "Changed"]
+  labels === ["in Edited", "in Second"]
+
+-- | The page the markup selects is patched in the same render, because
+-- the patching happens after the selecting.
+prop_a_page_the_markup_selects_is_patched = withTests 1 . property $ do
+  labels <- evalIO $ renderTabs
+    [ markup (labelTabs [("a", "First"), ("b", "Second")])
+    , markup (labelTabs [("a", "First"), ("b", "Changed")]) { selected = Just "b" }
+    ]
+    pageLabels
+  labels === ["in First", "in Changed"]
+
+-- | Somebody clicking a tab brings its page up to date there and then,
+-- without waiting for a render. A program that does not listen for the
+-- selection renders nothing in answer to it, and still shows what its
+-- markup says.
+prop_a_page_is_patched_when_somebody_selects_it = withTests 1 . property $ do
+  (before, after) <- evalIO $ do
+    let first  = markup (labelTabs [("a", "First"), ("b", "Second")])
+        second = markup (labelTabs [("a", "First"), ("b", "Changed")])
+    (window, state, view) <- openView first
+    _       <- runUI (patch' state first second)
+    before' <- runUI (pageLabels view)
+    selectFromTheTab view 1
+    after'  <- runUI (pageLabels view)
+    runUI (Gtk.windowDestroy window)
+    pure (before', after')
+  before === ["in First", "in Second"]
+  after === ["in First", "in Changed"]
+
+-- | A page away for several renders is patched against the markup it
+-- was last drawn from, which is none of the renders in between.
+--
+-- This is why a page carries that markup: the render before is the
+-- wrong thing to patch against once a page has been skipped even once.
+prop_a_page_away_for_renders_is_patched_against_what_drew_it =
+  withTests 1 . property $ do
+    labels <- evalIO $ renderTabs
+      [ markup (labelTabs [("a", "First"), ("b", "Second")])
+      , markup (labelTabs [("a", "First"), ("b", "Twice")])
+      , markup (labelTabs [("a", "First"), ("b", "Thrice")])
+      , markup (labelTabs [("a", "First"), ("b", "Fourth")])
+      ]
+      (\view -> do
+        selectPage view 1
+        pageLabels view
+      )
+    labels === ["in First", "in Fourth"]
+
+-- | The handlers on a page are the ones of the render it was last
+-- patched in, so a page that comes up for showing reports this
+-- render's events rather than the ones it was built with.
+prop_a_widget_on_a_page_that_came_back_emits_the_newest_event =
+  withTests 1 . property $ do
+    events <- evalIO $ do
+      received <- newTBQueueIO 10
+      let first  = markup (stampedTabs "" [("a", "First"), ("b", "Second")])
+          second = markup (stampedTabs "-again" [("a", "First"), ("b", "Second")])
+      (window, state, view) <- openView first
+      sub <- runUI (subscribe first state (atomically . writeTBQueue received))
+      _   <- runUI (patch' state first second)
+      selectFromTheTab view 1
+      runUI $ do
+        children <- pageChildren view
+        case children of
+          (_ : second' : _) -> do
+            button <- Gtk.unsafeCastTo Gtk.ToggleButton second'
+            Gtk.toggleButtonSetActive button True
+          _ -> fail "no pages"
+      events <- atomically (flushTBQueue received)
+      runUI $ do
+        cancel sub
+        Gtk.windowDestroy window
+      pure events
+    events === [Pressed "b-again"]
+
+-- | A page whose widget has to be replaced while it is not showing is
+-- replaced when it comes up, and keeps its place and its title.
+prop_a_page_replaced_while_away_keeps_its_place = withTests 1 . property $ do
+  (titles, kinds) <- evalIO $ do
+    let labels = markup (labelTabs [("a", "First"), ("b", "Second")])
+        mixed  = markup defaultTabViewParams
+          { tabs =
+            [ Tab "a" "First" (widget Gtk.Label [#label := ("in First" :: Text)])
+            , Tab "b" "Second" (widget Gtk.ToggleButton [#label := ("two" :: Text)])
+            ]
+          }
+    (window, state, view) <- openView labels
+    _      <- runUI (patch' state labels mixed)
+    selectFromTheTab view 1
+    result <- runUI $ do
+      titles'  <- pageTitles view
+      children <- pageChildren view
+      buttons  <- traverse (Gtk.castTo Gtk.ToggleButton) children
+      pure (titles', map (maybe "other" (const "button")) buttons)
+    runUI (Gtk.windowDestroy window)
+    pure result
+  titles === ["First", "Second"]
+  kinds === ["other", "button"]
 
 tests :: IO Bool
 tests = checkParallel $$(discover)
