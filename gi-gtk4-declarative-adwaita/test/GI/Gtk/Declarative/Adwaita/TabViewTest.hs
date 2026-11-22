@@ -451,6 +451,108 @@ prop_mapped_tabs_emit_mapped_events = withTests 1 . property $ do
     pure events
   events === [Wrapped (Pressed "a")]
 
+-- * A close that is waiting, and what happens around it
+
+-- | Nothing stops a person clicking the close button twice on a tab
+-- that is still being asked about. The second click is not a second
+-- question: the program has been asked and has not answered.
+--
+-- The close is finished once when the answer comes, which is what this
+-- is really about. Finishing a close twice is a page handed back to a
+-- view that no longer holds it, and libadwaita says so through GLib.
+prop_a_second_click_on_a_waiting_tab_asks_no_twice =
+  withTests 1 . property $ do
+    (asked, afterYes) <- evalIO $ do
+      received <- newTBQueueIO 10
+      let both = markup (asking (labelTabs [("a", "First"), ("b", "Second")]))
+          yes  = markup (asking (labelTabs [("a", "First")]))
+            { closeAnswer = Just ("b", True)
+            }
+      (window, state, view) <- openView both
+      sub <- runUI (subscribe both state (atomically . writeTBQueue received))
+      closeFromButton view 1
+      closeFromButton view 1
+      asked'    <- atomically (flushTBQueue received)
+      _         <- runUI (patch' state both yes)
+      afterYes' <- runUI (pageTitles view)
+      runUI $ do
+        cancel sub
+        Gtk.windowDestroy window
+      pure (asked', afterYes')
+    asked === [Closing "b"]
+    afterYes === ["First"]
+
+-- | A tab being asked about whose widget has to be replaced in the
+-- meantime. The page the close is waiting on is gone by the time the
+-- answer arrives, and the answer is about the page that took its
+-- place.
+prop_a_close_waits_through_a_replaced_widget = withTests 1 . property $ do
+  (asked, afterYes) <- evalIO $ do
+    received <- newTBQueueIO 10
+    let both  = markup (asking (labelTabs [("a", "First"), ("b", "Second")]))
+        mixed = markup
+          (asking defaultTabViewParams
+            { tabs =
+              [ Tab "a" "First" (widget Gtk.ToggleButton [#label := ("one" :: Text)])
+              , Tab "b" "Second" (widget Gtk.Label [#label := ("in Second" :: Text)])
+              ]
+            }
+          )
+        yes = markup (asking (labelTabs [("b", "Second")]))
+          { closeAnswer = Just ("a", True)
+          }
+    (window, state, view) <- openView both
+    sub <- runUI (subscribe both state (atomically . writeTBQueue received))
+    -- The close button on the showing tab, which is the one whose
+    -- widget the next render replaces.
+    closeFromButton view 0
+    asked'    <- atomically (flushTBQueue received)
+    _         <- runUI (patch' state both mixed)
+    _         <- runUI (patch' state mixed yes)
+    afterYes' <- runUI (pageTitles view)
+    runUI $ do
+      cancel sub
+      Gtk.windowDestroy window
+    pure (asked', afterYes')
+  asked === [Closing "a"]
+  afterYes === ["Second"]
+
+-- | The replacement a waiting close held up lands on the render after
+-- the answer, rather than being lost.
+prop_a_replacement_lands_after_the_close_is_answered =
+  withTests 1 . property $ do
+    (whileWaiting, afterNo) <- evalIO $ do
+      received <- newTBQueueIO 10
+      let both  = markup (asking (labelTabs [("a", "First"), ("b", "Second")]))
+          swapped = asking defaultTabViewParams
+            { tabs =
+              [ Tab "a" "First" (widget Gtk.ToggleButton [#label := ("one" :: Text)])
+              , Tab "b" "Second" (widget Gtk.Label [#label := ("in Second" :: Text)])
+              ]
+            }
+          mixed = markup swapped
+          no    = markup swapped { closeAnswer = Just ("a", False) }
+      (window, state, view) <- openView both
+      sub <- runUI (subscribe both state (atomically . writeTBQueue received))
+      closeFromButton view 0
+      _             <- runUI (patch' state both mixed)
+      whileWaiting' <- runUI (kindsOf view)
+      _             <- runUI (patch' state mixed no)
+      afterNo'      <- runUI (kindsOf view)
+      runUI $ do
+        cancel sub
+        Gtk.windowDestroy window
+      pure (whileWaiting', afterNo')
+    whileWaiting === ["other", "other"]
+    afterNo === ["button", "other"]
+
+-- | Which pages hold a button, in the order the view has them.
+kindsOf :: Adw.TabView -> IO [Text]
+kindsOf view = do
+  children <- pageChildren view
+  buttons  <- traverse (Gtk.castTo Gtk.ToggleButton) children
+  pure (map (maybe "other" (const "button")) buttons)
+
 -- * The page that is showing, and the ones that are not
 
 -- | A tab view shows one page at a time, so a patch touches the widget

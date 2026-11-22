@@ -336,6 +336,11 @@ A view with no `onClosePage` has nobody to ask, so a close from the
 button does nothing at all. Taking a tab out of `tabs` is what closes
 it, and that never asks.
 
+Everything about a page with a close waiting on it waits for the
+answer. A second click on its close button is not a second question.
+A widget of another kind for that tab is a page that has to be made
+again. It is made after the answer rather than before it.
+
 `onReordered` reports every key, in their new order, when somebody
 drags a tab somewhere else.
 

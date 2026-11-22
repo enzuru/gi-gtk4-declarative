@@ -61,6 +61,14 @@
 -- A view with no 'onClosePage' has nobody to ask, so a close from the
 -- button does nothing at all. Taking the tab out of 'tabs' is what
 -- closes it, and that never asks.
+--
+-- Everything about a page with a close waiting on it waits for the
+-- answer. A second click on its tab's button is not a second question.
+-- A widget of another kind in the markup, which is a page that has to
+-- be made again, is made after the answer rather than before it: a
+-- page with a close waiting cannot be closed, which is what waiting
+-- means, so replacing it then would leave the old page in the view
+-- beside the new one.
 module GI.Gtk.Declarative.Adwaita.TabView
   ( TabView
   , Tab(..)
@@ -247,6 +255,12 @@ newTabViewState params =
 noSink :: event -> IO ()
 noSink _ = pure ()
 
+-- | Whether somebody is being asked about closing this tab.
+askedAbout :: TabViewState event -> Text -> IO Bool
+askedAbout state key = do
+  pending <- readIORef (statePending state)
+  pure (Vector.elem key (fmap fst pending))
+
 -- | Do something to the view without hearing about it afterwards.
 quietly :: TabViewState event -> IO a -> IO a
 quietly state action = do
@@ -407,9 +421,17 @@ closeRequested view state page = do
                        (`Vector.snoc` (recordKey record, page))
           emit state (Just (make (recordKey record)))
           pure True
-        _ -> do
+        -- Nobody to ask, so nothing is held open: the close is
+        -- finished with a no, which leaves the page as it was and the
+        -- button usable again.
+        (Just _, Nothing) -> do
           Adw.tabViewClosePageFinish view page False
           pure True
+        -- A page this view holds no record of. Finishing a close on it
+        -- would be answering a question nobody asked, so it is let go
+        -- instead: the default closes it, and the view is rid of a page
+        -- that nothing here names.
+        (Nothing, _) -> pure False
 
 -- | The keys of the pages in the view, in the order the view has them.
 currentKeys :: Adw.TabView -> TabViewState event -> IO (Vector Text)
@@ -526,24 +548,38 @@ patchPage
   -> Tab event
   -> IO TabRecord
 patchPage view state index record tab = case recordDrawn record of
-  Drawn before -> do
-    recordCancel record
-    case patch (recordState record) before (tabChild tab) of
-      Keep     -> drawn (recordState record) (recordPage record)
-      Modify f -> do
-        state' <- f
-        drawn state' (recordPage record)
-      -- A page holds the widget it was made with, so a widget that has
-      -- to be replaced is a page that has to be made again. It takes
-      -- the place of the one it replaces, and the showing of it.
-      Replace f -> do
-        closePage view (recordPage record)
-        made <- f
-        page <- Adw.tabViewAppend view =<< someStateWidget made
-        Adw.tabPageSetTitle page (tabTitle tab)
-        _    <- Adw.tabViewReorderPage view page (fromIntegral index :: Int32)
-        Adw.tabViewSetSelectedPage view page
-        drawn made page
+  Drawn before -> case patch (recordState record) before (tabChild tab) of
+    Keep     -> do
+      recordCancel record
+      drawn (recordState record) (recordPage record)
+    Modify f -> do
+      recordCancel record
+      state' <- f
+      drawn state' (recordPage record)
+    -- A page holds the widget it was made with, so a widget that has
+    -- to be replaced is a page that has to be made again. It takes the
+    -- place of the one it replaces, and the showing of it.
+    Replace f -> do
+      waiting <- askedAbout state (recordKey record)
+      if waiting
+        -- Unless somebody is being asked whether this page can close.
+        -- A page with a close waiting on it cannot be closed: that is
+        -- what waiting means, and adw_tab_view_close_page does nothing
+        -- at all for such a page. Replacing it would leave the old page
+        -- in the view beside the new one, with nothing naming it. So
+        -- the replacement waits for the answer, the way everything else
+        -- about this page does, and the render after the answer makes
+        -- it. The record is left as it stands, handlers and all.
+        then pure record
+        else do
+          recordCancel record
+          closePage view (recordPage record)
+          made <- f
+          page <- Adw.tabViewAppend view =<< someStateWidget made
+          Adw.tabPageSetTitle page (tabTitle tab)
+          _    <- Adw.tabViewReorderPage view page (fromIntegral index :: Int32)
+          Adw.tabViewSetSelectedPage view page
+          drawn made page
  where
   drawn state' page = do
     cancel' <- subscribePage state (tabChild tab) state'
