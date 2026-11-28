@@ -9,13 +9,17 @@ module GI.Gtk.Declarative.Adwaita.TabViewTest where
 
 import           Control.Concurrent.STM
 import           Control.Monad                  ( foldM )
+import           Data.Foldable                  ( for_ )
 import           Data.Int                       ( Int32 )
 import           Data.Text                      ( Text )
 import           Data.Vector                    ( Vector )
+import qualified Data.Text                     as Text
 import qualified Data.Vector                   as Vector
 import qualified GI.Adw                        as Adw
 import qualified GI.Gtk                        as Gtk
 import           Hedgehog                hiding ( label )
+import qualified Hedgehog.Gen                  as Gen
+import qualified Hedgehog.Range                as Range
 
 import           GI.Gtk.Declarative
 import           GI.Gtk.Declarative.Adwaita.TabView
@@ -660,6 +664,166 @@ prop_a_page_replaced_while_away_keeps_its_place = withTests 1 . property $ do
     pure result
   titles === ["First", "Second"]
   kinds === ["other", "button"]
+
+-- * The pages and the markup, over a run of whatever anybody does
+
+-- | One thing somebody or some program does to a tab view.
+--
+-- A position is taken modulo however many tabs there are, so every
+-- step applies to a view of any size and the generator below needs to
+-- know nothing about the state it is generating for.
+data Step
+  = AddTab
+  | DropTab Int
+  | SwapKind Int
+  | SelectTab Int
+  | ClickTab Int
+  | ClickClose Int
+  | AnswerClose Bool
+  deriving (Eq, Show)
+
+-- | What the markup says, as the test understands it.
+data Model = Model
+  { modelTabs    :: [(Text, Bool)]
+  -- ^ The key of each tab, and whether its widget is a button.
+  , modelPending :: [Text]
+  -- ^ The closes somebody has asked about and nobody has answered.
+  , modelAnswer  :: Maybe (Text, Bool)
+  -- ^ The answer this render carries, which is for one render only.
+  , modelFresh   :: Int
+  }
+
+start :: Model
+start = Model { modelTabs    = [("a", False), ("b", False)]
+              , modelPending = []
+              , modelAnswer  = Nothing
+              , modelFresh   = 0
+              }
+
+steps :: Gen [Step]
+steps = Gen.list (Range.linear 2 18) step
+ where
+  step = Gen.choice
+    [ pure AddTab
+    , DropTab <$> position
+    , SwapKind <$> position
+    , SelectTab <$> position
+    , ClickTab <$> position
+    , ClickClose <$> position
+    , AnswerClose <$> Gen.bool
+    ]
+  -- A small range on purpose: two steps that land on the same tab are
+  -- where the awkward interleavings are, and a wide range of
+  -- positions is a wide range of steps that do not meet.
+  position = Gen.int (Range.linear 0 2)
+
+-- | The markup a model says, with somebody to ask about a close.
+markupOf :: Model -> Widget Event
+markupOf model = markup
+  defaultTabViewParams
+    { tabs        = Vector.fromList (map each (modelTabs model))
+    , onClosePage = Just Closing
+    , closeAnswer = modelAnswer model
+    }
+ where
+  each (key, isButton) = Tab
+    key
+    ("title " <> key)
+    (if isButton
+      then widget Gtk.ToggleButton [#label := key]
+      else widget Gtk.Label [#label := key]
+    )
+
+-- | Take a step: what it does to the view before the render, and what
+-- the markup says afterwards.
+--
+-- A step that cannot apply, such as dropping a tab of a view with no
+-- tabs, does nothing and says what it said.
+takeStep :: Adw.TabView -> Model -> Step -> IO Model
+takeStep view model = \case
+  AddTab ->
+    let key = "k" <> Text.pack (show (modelFresh model))
+    in  pure model { modelTabs  = modelTabs model <> [(key, False)]
+                   , modelFresh = modelFresh model + 1
+                   , modelAnswer = Nothing
+                   }
+  DropTab at -> pure $ case pick model at of
+    Nothing  -> clearAnswer model
+    Just key -> model { modelTabs    = filter ((/= key) . fst) (modelTabs model)
+                      , modelPending = filter (/= key) (modelPending model)
+                      , modelAnswer  = Nothing
+                      }
+  SwapKind at -> pure $ case pick model at of
+    Nothing  -> clearAnswer model
+    Just key -> model
+      { modelTabs   = [ if k == key then (k, not b) else (k, b)
+                      | (k, b) <- modelTabs model
+                      ]
+      , modelAnswer = Nothing
+      }
+  SelectTab at -> pure (clearAnswer model) <* for_ (pick model at) (const (pure ()))
+  ClickTab at -> do
+    for_ (positionOf model at) (selectPage view)
+    pure (clearAnswer model)
+  ClickClose at -> case positionOf model at of
+    Nothing       -> pure (clearAnswer model)
+    Just position -> do
+      closing <- Adw.tabViewGetNthPage view position
+      Adw.tabViewClosePage view closing
+      pure $ case pick model at of
+        Nothing  -> clearAnswer model
+        Just key -> (clearAnswer model) { modelPending = modelPending model <> [key] }
+  AnswerClose said -> pure $ case modelPending model of
+    []           -> clearAnswer model
+    (key : rest) -> model
+      { modelAnswer  = Just (key, said)
+      , modelPending = rest
+      , modelTabs    = if said
+                         then filter ((/= key) . fst) (modelTabs model)
+                         else modelTabs model
+      }
+ where
+  clearAnswer m = m { modelAnswer = Nothing }
+
+pick :: Model -> Int -> Maybe Text
+pick model at = fst <$> at' where
+  at' | null (modelTabs model) = Nothing
+      | otherwise = Just (modelTabs model !! (at `mod` length (modelTabs model)))
+
+positionOf :: Model -> Int -> Maybe Int32
+positionOf model at
+  | null (modelTabs model) = Nothing
+  | otherwise              = Just (fromIntegral (at `mod` length (modelTabs model)))
+
+-- | The pages of the view are the tabs of the markup, in that order,
+-- after every render of a run of whatever anybody does.
+--
+-- This is the rule nothing but a comment held. A page the markup no
+-- longer names, or a second page for a key that has one, is a tab
+-- nobody can patch and whose close button answers a question nobody
+-- asked. One arrived through a widget replaced while a close was
+-- waiting, and the only reason it was found is that Cellar saw the
+-- criticals it caused.
+prop_the_pages_are_the_tabs_whatever_happens = withTests 100 . property $ do
+  plan <- forAll steps
+  titles <- evalIO $ do
+    (window, state, view) <- openView (markupOf start)
+    let step (model, old) next = do
+          model' <- runUI (takeStep view model next)
+          let new = markupOf model'
+          patched <- runUI (patch' state old new)
+          seen    <- runUI (pageTitles view)
+          pure ((model', new), (map fst (modelTabs model'), seen, patched))
+    (_, seen) <- foldM
+      (\(carried, acc) next -> do
+        (carried', answer) <- step carried next
+        pure (carried', acc <> [answer])
+      )
+      ((start, markupOf start), [])
+      plan
+    runUI (Gtk.windowDestroy window)
+    pure [ (map ("title " <>) keys, pages) | (keys, pages, _) <- seen ]
+  for_ titles $ \(wanted, seen) -> seen === wanted
 
 tests :: IO Bool
 tests = checkParallel $$(discover)
