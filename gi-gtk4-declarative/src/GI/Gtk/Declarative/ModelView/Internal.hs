@@ -15,15 +15,19 @@
 -- row shows, its state, and its subscription. A bind patches that
 -- record rather than building the row again, which is what makes
 -- recycling worth having.
+--
+-- Nothing here is public. The two views in this package are the only
+-- callers, and the list below is what they call: a 'Row' and the
+-- inside of a 'Cell' are this module's own, so the shape of either
+-- can change without changing anybody else's program.
 module GI.Gtk.Declarative.ModelView.Internal
   ( ViewState(..)
   , SelectionMode(..)
   , Selection(..)
   , selectionModeOf
   , selectionModel
-  , Row(..)
   , theColumn
-  , Cell(..)
+  , Cell
   , Commands(..)
   , newViewState
   , listItemCell
@@ -33,7 +37,6 @@ module GI.Gtk.Declarative.ModelView.Internal
   , teardownCell
   , rebindRows
   , setItems
-  , standIns
   , objectKey
   , noSink
   )

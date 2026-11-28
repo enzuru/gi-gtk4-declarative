@@ -3,6 +3,15 @@
 
 -- | Internal helpers for applying attributes and signal handlers to GTK
 -- widgets.
+-- | The parts of an attribute that a widget's 'Patchable' instance
+-- uses: what to do with a collected attribute at create and at patch,
+-- the handlers to connect, the widgets in slots, and the references.
+--
+-- Exposed because the libadwaita package is a package of its own and
+-- its widgets are built out of this. It is not an API for a program:
+-- what is here follows the widgets that use it, and a program that
+-- reaches in is a program that this library can break without saying
+-- so in a changelog.
 module GI.Gtk.Declarative.Attributes.Internal
   ( createdAttributes
   , patchedAttributes
