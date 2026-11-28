@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+#
+# Print the tokens of a list field of a cabal file, one per line, with
+# duplicates dropped.
+#
+#   tools/cabal-field exposed-modules one.cabal two.cabal
+#
+# The Makefile calls GHC directly, so it needs what the cabal files
+# already say: which modules a package has, which language edition it
+# is built as, and which extensions it names. Reading them from there
+# is what keeps the two from drifting apart.
+#
+# A field runs from its own name to the next field name, which is how
+# the cabal format wraps a list over several lines. Commas are
+# separators like whitespace, so a list written either way reads the
+# same.
+set -euo pipefail
+
+if [ "$#" -lt 2 ]; then
+    echo "usage: $(basename "$0") FIELD CABAL-FILE..." >&2
+    exit 2
+fi
+
+field=$1
+shift
+
+awk -v field="$field:" '
+  tolower($1) == tolower(field) { inside = 1; $1 = ""; print; next }
+  inside && /^[ \t]*[A-Za-z][A-Za-z0-9-]*:/ { inside = 0 }
+  inside { print }
+' "$@" |
+    tr ',' ' ' |
+    tr -s ' \t' '\n' |
+    sed '/^$/d' |
+    sort -u

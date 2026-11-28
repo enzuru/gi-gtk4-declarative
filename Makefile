@@ -17,26 +17,32 @@ ADWAITA  := gi-gtk4-declarative-adwaita/src
 ADWTEST  := gi-gtk4-declarative-adwaita/test
 EXAMPLES := examples
 
-# The language edition and the extensions the cabal files name in
-# default-extensions. GHC is called directly here and reads no cabal
-# file, so the same list is spelled out once and passed to every call
-# below. It is the union over the three packages, their tests and the
-# examples: a list that is too generous for one of them compiles the
-# same code, and a list that is short does not compile at all.
-#
-# The edition carries what every module used to declare by hand: GADTs,
-# DataKinds, LambdaCase and the rest of GHC2021. What is here is what
-# no edition carries.
-LANGUAGE := -XGHC2024 \
-  -XAllowAmbiguousTypes -XDefaultSignatures -XFunctionalDependencies \
-  -XMultiWayIf -XOverloadedLabels -XOverloadedLists -XOverloadedStrings \
-  -XRecordWildCards -XTypeFamilies -XUndecidableInstances -XViewPatterns
+# Every cabal file in the repository, which is where the language
+# edition, the extensions and the module lists are written. GHC is
+# called directly below and reads none of them, so they are read from
+# here instead: a list written twice is a list that drifts.
+CABALS := $(wildcard */*.cabal)
+FIELD  := tools/cabal-field
 
-# The two hedgehog suites find their properties with a splice, and
-# nothing else here does. It is passed where it is needed rather than
-# with the list above, because Template Haskell makes GHC generate code
-# for a build that asked for none, which is what the gate below is.
-SPLICES := -XTemplateHaskell
+# The edition, which every stanza of every package agrees on. Two
+# answers would land two -X flags on the command line, which is a
+# disagreement that fails loudly rather than quietly.
+EDITION := $(shell $(FIELD) default-language $(CABALS))
+
+# The extensions the cabal files name in default-extensions, as the
+# union over the packages, their suites and the examples. One call to
+# GHC here compiles a library and a suite together, so a flag covers
+# every module in the call anyway. A list too generous for one of them
+# compiles the same code; a list that is short does not compile at all.
+#
+# TemplateHaskell is held out of it and passed where it is needed,
+# because it makes GHC generate code for a build that asked for none,
+# which is what the first gate below is.
+EXTENSIONS := $(filter-out TemplateHaskell,\
+  $(shell $(FIELD) default-extensions $(CABALS)))
+
+LANGUAGE := $(addprefix -X,$(EDITION) $(EXTENSIONS))
+SPLICES  := -XTemplateHaskell
 
 # -Werror here and not in the cabal files. This is the gate the CI runs
 # and the one a person runs before committing, so a warning is a thing
@@ -98,6 +104,13 @@ DBUS := dbus-run-session --
 
 all: build
 
+# The libadwaita package's modules, read from its cabal file. Nothing
+# in the other two packages imports them, so GHC is given every one of
+# them by name or it typechecks none of them.
+ADWAITA_MODULES := $(addprefix $(ADWAITA)/,$(addsuffix .hs,\
+  $(subst .,/,$(shell $(FIELD) exposed-modules \
+    gi-gtk4-declarative-adwaita/gi-gtk4-declarative-adwaita.cabal))))
+
 # Typecheck the three libraries without producing code, which is the
 # fast gate while working.
 #
@@ -114,18 +127,7 @@ build:
 	  $(LIB)/GI/Gtk/Declarative/ModelView/ColumnView.hs \
 	  $(GHC_RTS)
 	ghc -fno-code -i$(LIB) -i$(ADWAITA) $(WARNINGS) $(LANGUAGE) $(PACKAGES) \
-	  -outputdir $(BUILD)/adwaita-objects \
-	  $(ADWAITA)/GI/Gtk/Declarative/Adwaita/Bin.hs \
-	  $(ADWAITA)/GI/Gtk/Declarative/Adwaita/ComboRow.hs \
-	  $(ADWAITA)/GI/Gtk/Declarative/Adwaita/HeaderBar.hs \
-	  $(ADWAITA)/GI/Gtk/Declarative/Adwaita/References.hs \
-	  $(ADWAITA)/GI/Gtk/Declarative/Adwaita/Rows.hs \
-	  $(ADWAITA)/GI/Gtk/Declarative/Adwaita/Slots.hs \
-	  $(ADWAITA)/GI/Gtk/Declarative/Adwaita/TabView.hs \
-	  $(ADWAITA)/GI/Gtk/Declarative/Adwaita/ToastOverlay.hs \
-	  $(ADWAITA)/GI/Gtk/Declarative/Adwaita/ToggleGroup.hs \
-	  $(ADWAITA)/GI/Gtk/Declarative/Adwaita/ToolbarView.hs \
-	  $(GHC_RTS)
+	  -outputdir $(BUILD)/adwaita-objects $(ADWAITA_MODULES) $(GHC_RTS)
 
 # The examples are part of the build: they are what says the library is
 # usable, and a GTK 4 port that does not compile against them is not done.
