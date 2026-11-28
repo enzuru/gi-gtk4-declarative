@@ -247,11 +247,9 @@ instance Patchable (MenuWidget widget) where
   create (MenuWidget (ctor :: Gtk.ManagedPtr w -> w) attrs items) = do
     let collected = collectAttributes attrs
     widget'  <- Gtk.new ctor (constructProperties collected)
-    updateClasses widget' mempty (collectedClasses collected)
     dispatch <- newIORef (const (pure ()))
     _        <- buildMenu widget' dispatch items
-    slots <- createSlots widget' attrs
-    resolveReferences widget' attrs
+    slots    <- createdAttributes widget' collected attrs
     let state = MenuState { menuShape = menuShapeOf items, menuDispatch = dispatch }
     pure
       (SomeState (StateTreeWidget (StateTreeNode widget' collected state slots)))
@@ -263,26 +261,17 @@ instance Patchable (MenuWidget widget) where
       (StateTreeWidget top, Just Refl, Just Refl) ->
         let oldCollected      = stateTreeCollectedAttributes top
             newCollected      = collectAttributes newAttributes
-            oldCollectedProps = collectedProperties oldCollected
-            newCollectedProps = collectedProperties newCollected
             oldState          = stateTreeCustomState top
             newShape          = menuShapeOf newItems
         in  if oldCollected `canBeModifiedTo` newCollected
               then Modify $ do
                 let widget' = stateTreeWidget top
-                updateProperties widget' oldCollectedProps newCollectedProps
-                updateOtherProperties widget' oldCollected newCollected
-                updateClasses widget'
-                              (collectedClasses oldCollected)
-                              (collectedClasses newCollected)
-                -- The events of the new items are picked up when the
-                -- new markup is subscribed to; only a change of shape
-                -- needs a new model.
-                slots    <- patchSlots widget'
-                                       (stateTreeSlots top)
-                                       oldAttributes
-                                       newAttributes
-                resolveReferences widget' newAttributes
+                slots <- patchedAttributes widget'
+                                           (stateTreeSlots top)
+                                           oldCollected
+                                           newCollected
+                                           oldAttributes
+                                           newAttributes
                 newState <- if menuShape oldState == newShape
                   then pure oldState
                   else do

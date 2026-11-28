@@ -157,9 +157,7 @@ instance Patchable ToastOverlay where
   create (ToastOverlay attributes params _toEvent) = do
     let collected = collectAttributes attributes
     overlay <- Gtk.new Adw.ToastOverlay (constructProperties collected)
-    updateClasses overlay mempty (collectedClasses collected)
-    slots <- createSlots overlay attributes
-    resolveReferences overlay attributes
+    slots <- createdAttributes overlay collected attributes
 
     childState <- create (child params)
     Adw.toastOverlaySetChild overlay . Just =<< someStateWidget childState
@@ -177,22 +175,16 @@ instance Patchable ToastOverlay where
       (StateTreeWidget top, Just Refl, Just Refl) ->
         let oldCollected      = stateTreeCollectedAttributes top
             newCollected      = collectAttributes newAttributes
-            oldCollectedProps = collectedProperties oldCollected
-            newCollectedProps = collectedProperties newCollected
         in  if oldCollected `canBeModifiedTo` newCollected
               then Modify $ do
                 let overlay = stateTreeWidget top
                     state   = stateTreeCustomState top
-                updateProperties overlay oldCollectedProps newCollectedProps
-                updateClasses overlay
-                              (collectedClasses oldCollected)
-                              (collectedClasses newCollected)
-                slots <- patchSlots overlay
-                                    (stateTreeSlots top)
-                                    oldAttributes
-                                    newAttributes
-                resolveReferences overlay newAttributes
-                updateOtherProperties overlay oldCollected newCollected
+                slots <- patchedAttributes overlay
+                                           (stateTreeSlots top)
+                                           oldCollected
+                                           newCollected
+                                           oldAttributes
+                                           newAttributes
 
                 patchChild overlay state (child oldParams) (child newParams)
                 showToasts overlay state (toasts newParams)

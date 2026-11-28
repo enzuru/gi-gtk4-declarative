@@ -177,9 +177,7 @@ instance Patchable ToggleGroup where
   create (ToggleGroup attributes params _toEvent) = do
     let collected = collectAttributes attributes
     group <- Gtk.new Adw.ToggleGroup (constructProperties collected)
-    updateClasses group mempty (collectedClasses collected)
-    slots <- createSlots group attributes
-    resolveReferences group attributes
+    slots <- createdAttributes group collected attributes
 
     state <- newToggleGroupState params
     connectSignals group state
@@ -196,22 +194,16 @@ instance Patchable ToggleGroup where
       (StateTreeWidget top, Just Refl, Just Refl) ->
         let oldCollected      = stateTreeCollectedAttributes top
             newCollected      = collectAttributes newAttributes
-            oldCollectedProps = collectedProperties oldCollected
-            newCollectedProps = collectedProperties newCollected
         in  if oldCollected `canBeModifiedTo` newCollected
               then Modify $ do
                 let group = stateTreeWidget top
                     state = stateTreeCustomState top
-                updateProperties group oldCollectedProps newCollectedProps
-                updateOtherProperties group oldCollected newCollected
-                updateClasses group
-                              (collectedClasses oldCollected)
-                              (collectedClasses newCollected)
-                slots <- patchSlots group
-                                    (stateTreeSlots top)
-                                    oldAttributes
-                                    newAttributes
-                resolveReferences group newAttributes
+                slots <- patchedAttributes group
+                                           (stateTreeSlots top)
+                                           oldCollected
+                                           newCollected
+                                           oldAttributes
+                                           newAttributes
 
                 writeIORef (stateOnActivated state) (onActivated newParams)
                 quietly state $ do

@@ -154,10 +154,7 @@ instance Patchable (Bin parent) where
   create (Bin (ctor :: Gtk.ManagedPtr w -> w) attrs child) = do
     let collected = collectAttributes attrs
     widget' <- Gtk.new ctor (constructProperties collected)
-    updateClasses widget' mempty (collectedClasses collected)
-
-    slots       <- createSlots widget' attrs
-    resolveReferences widget' attrs
+    slots <- createdAttributes widget' collected attrs
     childState  <- create child
     childWidget <- someStateWidget childState
     setBinChild widget' (Just childWidget)
@@ -175,22 +172,16 @@ instance Patchable (Bin parent) where
         let
           oldCollected      = stateTreeCollectedAttributes top
           newCollected      = collectAttributes newAttributes
-          oldCollectedProps = collectedProperties oldCollected
-          newCollectedProps = collectedProperties newCollected
         in
           if oldCollected `canBeModifiedTo` newCollected
             then Modify $ do
               binWidget <- Gtk.unsafeCastTo ctor (stateTreeWidget top)
-              updateProperties binWidget oldCollectedProps newCollectedProps
-              updateOtherProperties binWidget oldCollected newCollected
-              updateClasses binWidget
-                            (collectedClasses oldCollected)
-                            (collectedClasses newCollected)
-              slots <- patchSlots binWidget
-                                  (stateTreeSlots top)
-                                  oldAttributes
-                                  newAttributes
-              resolveReferences binWidget newAttributes
+              slots <- patchedAttributes binWidget
+                                         (stateTreeSlots top)
+                                         oldCollected
+                                         newCollected
+                                         oldAttributes
+                                         newAttributes
 
               let top' = top { stateTreeCollectedAttributes = newCollected
                              , stateTreeSlots               = slots

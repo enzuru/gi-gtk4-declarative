@@ -280,9 +280,7 @@ instance Patchable TabView where
   create (TabView attributes params _toEvent) = do
     let collected = collectAttributes attributes
     view  <- Gtk.new Adw.TabView (constructProperties collected)
-    updateClasses view mempty (collectedClasses collected)
-    slots <- createSlots view attributes
-    resolveReferences view attributes
+    slots <- createdAttributes view collected attributes
 
     state <- newTabViewState params
     connectSignals view state
@@ -299,22 +297,16 @@ instance Patchable TabView where
       (StateTreeWidget top, Just Refl, Just Refl) ->
         let oldCollected      = stateTreeCollectedAttributes top
             newCollected      = collectAttributes newAttributes
-            oldCollectedProps = collectedProperties oldCollected
-            newCollectedProps = collectedProperties newCollected
         in  if oldCollected `canBeModifiedTo` newCollected
               then Modify $ do
                 let view  = stateTreeWidget top
                     state = stateTreeCustomState top
-                updateProperties view oldCollectedProps newCollectedProps
-                updateOtherProperties view oldCollected newCollected
-                updateClasses view
-                              (collectedClasses oldCollected)
-                              (collectedClasses newCollected)
-                slots <- patchSlots view
-                                    (stateTreeSlots top)
-                                    oldAttributes
-                                    newAttributes
-                resolveReferences view newAttributes
+                slots <- patchedAttributes view
+                                           (stateTreeSlots top)
+                                           oldCollected
+                                           newCollected
+                                           oldAttributes
+                                           newAttributes
 
                 writeIORef (stateHandlers state) (handlersOf newParams)
                 writeIORef (stateTabs state)     (tabs newParams)

@@ -100,6 +100,10 @@ instance
         later = deferredProps deferred properties
         now   = immediateProps deferred properties
     widget' <- Gtk.new ctor (constructPropertiesOf now)
+    -- A container spells out what 'createdAttributes' bundles for
+    -- every other widget, because its properties are in two halves
+    -- and the second half waits for its children. The order below is
+    -- the whole point of doing it here.
     updateClasses widget' mempty (collectedClasses collected)
     slots       <- createSlots widget' attrs
     resolveReferences widget' attrs
@@ -142,6 +146,10 @@ instance
             in  if oldCollected `canBeModifiedTo` newCollected
                   then Modify $ do
                     containerWidget <- Gtk.unsafeCastTo ctor (stateTreeWidget top)
+                    -- Spelled out rather than through
+                    -- 'patchedAttributes', for the reason create
+                    -- gives: the deferred half of the properties goes
+                    -- after the children, at the end of this block.
                     updateProperties containerWidget
                                      (immediateProps deferred oldCollectedProps)
                                      (immediateProps deferred newCollectedProps)

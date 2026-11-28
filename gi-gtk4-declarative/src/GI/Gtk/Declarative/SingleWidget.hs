@@ -33,9 +33,7 @@ instance Patchable (SingleWidget widget) where
     SingleWidget ctor attrs -> do
       let collected = collectAttributes attrs
       widget' <- Gtk.new ctor (constructProperties collected)
-      updateClasses widget' mempty (collectedClasses collected)
-      slots <- createSlots widget' attrs
-      resolveReferences widget' attrs
+      slots <- createdAttributes widget' collected attrs
       runAfterCreated widget' attrs
       return
         (SomeState (StateTreeWidget (StateTreeNode widget' collected () slots)))
@@ -47,22 +45,16 @@ instance Patchable (SingleWidget widget) where
         let
           oldCollected      = stateTreeCollectedAttributes top
           newCollected      = collectAttributes newAttributes
-          oldCollectedProps = collectedProperties oldCollected
-          newCollectedProps = collectedProperties newCollected
         in
           if oldCollected `canBeModifiedTo` newCollected
             then Modify $ do
               let w = stateTreeWidget top
-              updateProperties w oldCollectedProps newCollectedProps
-              updateOtherProperties w oldCollected newCollected
-              updateClasses w
-                            (collectedClasses oldCollected)
-                            (collectedClasses newCollected)
-              slots <- patchSlots w
-                                  (stateTreeSlots top)
-                                  oldAttributes
-                                  newAttributes
-              resolveReferences w newAttributes
+              slots <- patchedAttributes w
+                                         (stateTreeSlots top)
+                                         oldCollected
+                                         newCollected
+                                         oldAttributes
+                                         newAttributes
               return
                 (SomeState
                   (StateTreeWidget top

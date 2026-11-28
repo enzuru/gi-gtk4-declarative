@@ -213,9 +213,7 @@ instance Patchable (ColumnView item) where
   create (ColumnView attributes params _toEvent) = do
     let collected = collectAttributes attributes
     view  <- Gtk.new Gtk.ColumnView (constructProperties collected)
-    updateClasses view mempty (collectedClasses collected)
-    slots <- createSlots view attributes
-    resolveReferences view attributes
+    slots <- createdAttributes view collected attributes
 
     base  <- newViewState (selectionMode params)
                           (rows params)
@@ -242,8 +240,6 @@ instance Patchable (ColumnView item) where
       (StateTreeWidget top, Just Refl, Just Refl) ->
         let oldCollected      = stateTreeCollectedAttributes top
             newCollected      = collectAttributes newAttributes
-            oldCollectedProps = collectedProperties oldCollected
-            newCollectedProps = collectedProperties newCollected
             sameSelection =
               selectionModeOf
                   (viewSelection (columnBase (stateTreeCustomState top)))
@@ -254,16 +250,12 @@ instance Patchable (ColumnView item) where
                 let view  = stateTreeWidget top
                     state = stateTreeCustomState top
                     base  = columnBase state
-                updateProperties view oldCollectedProps newCollectedProps
-                updateOtherProperties view oldCollected newCollected
-                updateClasses view
-                              (collectedClasses oldCollected)
-                              (collectedClasses newCollected)
-                slots <- patchSlots view
-                                    (stateTreeSlots top)
-                                    oldAttributes
-                                    newAttributes
-                resolveReferences view newAttributes
+                slots <- patchedAttributes view
+                                           (stateTreeSlots top)
+                                           oldCollected
+                                           newCollected
+                                           oldAttributes
+                                           newAttributes
 
                 writeIORef (viewRenderers base) (renderers (columns newParams))
                 writeIORef (columnHandlers state) (handlers (columns newParams))

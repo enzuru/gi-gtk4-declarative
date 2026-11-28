@@ -194,9 +194,7 @@ instance Patchable ComboRow where
   create (ComboRow attributes params _toEvent) = do
     let collected = collectAttributes attributes
     row <- Gtk.new Adw.ComboRow (constructProperties collected)
-    updateClasses row mempty (collectedClasses collected)
-    slots <- createSlots row attributes
-    resolveReferences row attributes
+    slots <- createdAttributes row collected attributes
 
     state <- newComboRowState params
     connectSignals row state
@@ -215,22 +213,16 @@ instance Patchable ComboRow where
       (StateTreeWidget top, Just Refl, Just Refl) ->
         let oldCollected      = stateTreeCollectedAttributes top
             newCollected      = collectAttributes newAttributes
-            oldCollectedProps = collectedProperties oldCollected
-            newCollectedProps = collectedProperties newCollected
         in  if oldCollected `canBeModifiedTo` newCollected
               then Modify $ do
                 let row   = stateTreeWidget top
                     state = stateTreeCustomState top
-                updateProperties row oldCollectedProps newCollectedProps
-                updateOtherProperties row oldCollected newCollected
-                updateClasses row
-                              (collectedClasses oldCollected)
-                              (collectedClasses newCollected)
-                slots <- patchSlots row
-                                    (stateTreeSlots top)
-                                    oldAttributes
-                                    newAttributes
-                resolveReferences row newAttributes
+                slots <- patchedAttributes row
+                                           (stateTreeSlots top)
+                                           oldCollected
+                                           newCollected
+                                           oldAttributes
+                                           newAttributes
 
                 writeIORef (stateOnChosen state) (onChosen newParams)
                 quietly state $ do

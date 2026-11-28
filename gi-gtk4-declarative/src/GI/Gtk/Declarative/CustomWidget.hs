@@ -76,9 +76,7 @@ instance
     -- A custom widget is built by its own action rather than from the
     -- construct properties, so what it is held to is set here.
     updateOtherProperties widget mempty collected
-    updateClasses widget mempty (collectedClasses collected)
-    slots <- createSlots widget (customAttributes custom)
-    resolveReferences widget (customAttributes custom)
+    slots <- createdAttributes widget collected (customAttributes custom)
     runAfterCreated widget (customAttributes custom)
     pure
       (SomeState
@@ -91,8 +89,6 @@ instance
         let
           oldCollected = stateTreeCollectedAttributes (stateTreeNode stateTree)
           newCollected = collectAttributes (customAttributes new)
-          oldCollectedProps = collectedProperties oldCollected
-          newCollectedProps = collectedProperties newCollected
           canBeModified = oldCollected `canBeModifiedTo` newCollected
         in
           case
@@ -105,16 +101,12 @@ instance
             p
               | canBeModified -> Modify $ do
                 let widget' = stateTreeNodeWidget stateTree
-                updateProperties widget' oldCollectedProps newCollectedProps
-                updateOtherProperties widget' oldCollected newCollected
-                updateClasses widget'
-                              (collectedClasses oldCollected)
-                              (collectedClasses newCollected)
-                slots <- patchSlots widget'
-                                    (stateTreeSlots (stateTreeNode stateTree))
-                                    (customAttributes old)
-                                    (customAttributes new)
-                resolveReferences widget' (customAttributes new)
+                slots <- patchedAttributes widget'
+                                           (stateTreeSlots (stateTreeNode stateTree))
+                                           oldCollected
+                                           newCollected
+                                           (customAttributes old)
+                                           (customAttributes new)
                 let node = stateTreeNode stateTree
                 internalState' <- case p of
                   CustomModify f ->

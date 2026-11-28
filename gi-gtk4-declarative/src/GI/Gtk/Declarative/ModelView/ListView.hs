@@ -145,9 +145,7 @@ instance Patchable (ListView item) where
   create (ListView attributes params _toEvent) = do
     let collected = collectAttributes attributes
     view  <- Gtk.new Gtk.ListView (constructProperties collected)
-    updateClasses view mempty (collectedClasses collected)
-    slots <- createSlots view attributes
-    resolveReferences view attributes
+    slots <- createdAttributes view collected attributes
 
     state <- newViewState (selectionMode params)
                           (rows params)
@@ -175,8 +173,6 @@ instance Patchable (ListView item) where
       (StateTreeWidget top, Just Refl, Just Refl) ->
         let oldCollected      = stateTreeCollectedAttributes top
             newCollected      = collectAttributes newAttributes
-            oldCollectedProps = collectedProperties oldCollected
-            newCollectedProps = collectedProperties newCollected
             sameSelection =
               selectionModeOf (viewSelection (stateTreeCustomState top))
                 == selectionMode newParams
@@ -185,16 +181,12 @@ instance Patchable (ListView item) where
               then Modify $ do
                 let view  = stateTreeWidget top
                     state = stateTreeCustomState top
-                updateProperties view oldCollectedProps newCollectedProps
-                updateOtherProperties view oldCollected newCollected
-                updateClasses view
-                              (collectedClasses oldCollected)
-                              (collectedClasses newCollected)
-                slots <- patchSlots view
-                                    (stateTreeSlots top)
-                                    oldAttributes
-                                    newAttributes
-                resolveReferences view newAttributes
+                slots <- patchedAttributes view
+                                           (stateTreeSlots top)
+                                           oldCollected
+                                           newCollected
+                                           oldAttributes
+                                           newAttributes
 
                 writeIORef (viewRenderers state)
                            (HashMap.singleton theColumn (renderRow newParams))

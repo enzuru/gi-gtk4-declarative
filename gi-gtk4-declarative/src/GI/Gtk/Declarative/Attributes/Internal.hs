@@ -4,7 +4,9 @@
 -- | Internal helpers for applying attributes and signal handlers to GTK
 -- widgets.
 module GI.Gtk.Declarative.Attributes.Internal
-  ( addSignalHandler
+  ( createdAttributes
+  , patchedAttributes
+  , addSignalHandler
   , addSignalHandlers
   , addOwnedController
   , runAfterCreated
@@ -50,6 +52,7 @@ import qualified GI.GObject                    as GI
 import qualified GI.Gtk                        as Gtk
 
 import           GI.Gtk.Declarative.Attributes
+import           GI.Gtk.Declarative.Attributes.Collected
 import           GI.Gtk.Declarative.Attributes.Internal.Conversions
 import           GI.Gtk.Declarative.Container.Class
                                                 ( childWidgets )
@@ -299,6 +302,70 @@ runAfterCreated widget' attributes = liftIO $ for_ attributes $ \attribute ->
 
 -- | Create the widgets for a widget's widget-valued properties, and put
 -- them in place.
+-- | What a widget's attributes say, applied to a widget that has just
+-- been made: its classes, the widgets in its slots, and the
+-- references in it.
+--
+-- One call rather than three, because a widget that forgets one of
+-- them has a bug nobody sees. A class nobody removes, a slot that
+-- keeps a widget nobody asked for, a reference that points at
+-- yesterday: each of those is quiet. Six widgets of seven once had
+-- their held properties set and the seventh did not, which is the
+-- same shape of mistake and took an outside program to find.
+--
+-- The action an 'afterCreated' attribute carries is not here. It runs
+-- last, once the widget holds whatever its own parameters say, which
+-- is after this.
+--
+-- A container does this itself rather than calling here, because the
+-- properties it defers name its children and cannot be set until the
+-- children are in it. The order is the whole point there.
+createdAttributes
+  :: Gtk.IsWidget widget
+  => widget
+  -> Collected widget event
+  -> Vector (Attribute widget event)
+  -> IO (HashMap Text SomeState)
+createdAttributes widget' collected attributes = do
+  updateClasses widget' mempty (collectedClasses collected)
+  slots <- createSlots widget' attributes
+  resolveReferences widget' attributes
+  pure slots
+
+-- | What a patch does to a widget because of its attributes, rather
+-- than because of its parameters or its children: the properties, the
+-- ones it is held to and the ones it clears, the classes, the widgets
+-- in its slots, and the references in it.
+--
+-- One call, for the reason 'createdAttributes' gives. A container
+-- again does this itself, in the order its deferred properties need.
+-- The collected attributes and the attributes themselves are four
+-- types rather than two. The old collected pair comes out of a state
+-- tree, where the event type is hidden and its kind is free, and
+-- tying it to the event type of a vector of attributes is what makes
+-- a caller fail to typecheck.
+patchedAttributes
+  :: Gtk.IsWidget widget
+  => widget
+  -> HashMap Text SomeState
+  -> Collected widget c1
+  -> Collected widget c2
+  -> Vector (Attribute widget e1)
+  -> Vector (Attribute widget e2)
+  -> IO (HashMap Text SomeState)
+patchedAttributes widget' slots oldCollected newCollected oldAttributes newAttributes
+  = do
+    updateProperties widget'
+                     (collectedProperties oldCollected)
+                     (collectedProperties newCollected)
+    updateOtherProperties widget' oldCollected newCollected
+    updateClasses widget'
+                  (collectedClasses oldCollected)
+                  (collectedClasses newCollected)
+    slots' <- patchSlots widget' slots oldAttributes newAttributes
+    resolveReferences widget' newAttributes
+    pure slots'
+
 createSlots
   :: Gtk.IsWidget widget
   => widget
