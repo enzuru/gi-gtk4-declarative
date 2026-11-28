@@ -38,7 +38,12 @@ LANGUAGE := -XGHC2024 \
 # for a build that asked for none, which is what the gate below is.
 SPLICES := -XTemplateHaskell
 
-WARNINGS := -Wall
+# -Werror here and not in the cabal files. This is the gate the CI runs
+# and the one a person runs before committing, so a warning is a thing
+# to deal with now. A consumer building from Hackage with a newer GHC
+# gets whatever new warnings that GHC has, and failing their build is
+# not this repository's business.
+WARNINGS := -Wall -Werror
 
 # Two packages in the dev shell hold a module called GI.Gtk: gi-gtk,
 # which is the one the cabal files name, and gi-gtk4, a copy of it under

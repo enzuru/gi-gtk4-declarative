@@ -11,7 +11,6 @@ import           Data.Text                      ( Text
 import           Data.Vector                    ( Vector )
 import qualified Data.Vector                   as Vector
 import qualified GI.GLib                       as GLib
-import qualified GI.GLib.Constants             as GLib
 
 import           GI.Gtk                         ( Box(..)
                                                 , Label(..)

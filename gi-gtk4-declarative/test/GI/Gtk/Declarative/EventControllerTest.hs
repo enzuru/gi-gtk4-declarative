@@ -20,8 +20,6 @@ import qualified GI.Gtk                        as Gtk
 import           Hedgehog                hiding ( label )
 
 import           GI.Gtk.Declarative
-import           GI.Gtk.Declarative.EventController
-                                                ( addOwnedController )
 import           GI.Gtk.Declarative.EventSource
 import           GI.Gtk.Declarative.State
 import           GI.Gtk.Declarative.TestUtils

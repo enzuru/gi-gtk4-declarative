@@ -135,8 +135,8 @@ prop_box_children_follow_the_orientation = once $ do
 -- patched, and this branch is for a child that is not.
 prop_a_child_that_is_kept_still_follows_the_orientation = once $ do
   (align, margin) <- evalIO $ renderAll
-    [ boxOf Gtk.OrientationVertical
-    , boxOf Gtk.OrientationHorizontal
+    [ boxWith Gtk.OrientationVertical
+    , boxWith Gtk.OrientationHorizontal
     ]
     (\w -> do
       Just child <- Gtk.widgetGetFirstChild w
@@ -145,7 +145,7 @@ prop_a_child_that_is_kept_still_follows_the_orientation = once $ do
   align === Gtk.AlignCenter
   margin === 5
  where
-  boxOf orientation = container
+  boxWith orientation = container
     Gtk.Box
     [#orientation := orientation]
     [ BoxChild defaultBoxChildProperties { fill = False, padding = 5 }
@@ -164,24 +164,24 @@ prop_a_container_puts_itself_in_order_when_the_markup_is_out_of_step =
   once $ do
     (grown, shrunk, strays) <- evalIO $ do
       -- Three widgets, told that there was one, and asked for three.
-      grown'  <- outOfStep (boxOf ["a", "b", "c"])
-                           (boxOf ["a"])
-                           (boxOf ["one", "two", "three"])
+      grown'  <- outOfStep (textBox ["a", "b", "c"])
+                           (textBox ["a"])
+                           (textBox ["one", "two", "three"])
       -- One widget, told that there were three, and asked for one.
-      shrunk' <- outOfStep (boxOf ["a"])
-                           (boxOf ["a", "b", "c"])
-                           (boxOf ["one"])
+      shrunk' <- outOfStep (textBox ["a"])
+                           (textBox ["a", "b", "c"])
+                           (textBox ["one"])
       -- Three widgets, told that there was one, and asked for one.
-      strays' <- outOfStep (boxOf ["a", "b", "c"])
-                           (boxOf ["a"])
-                           (boxOf ["one"])
+      strays' <- outOfStep (textBox ["a", "b", "c"])
+                           (textBox ["a"])
+                           (textBox ["one"])
       pure (grown', shrunk', strays')
     grown === ["one", "two", "three"]
     shrunk === ["one"]
     strays === ["one"]
  where
-  boxOf :: [Text] -> Widget ()
-  boxOf ts = container
+  textBox :: [Text] -> Widget ()
+  textBox ts = container
     Gtk.Box
     []
     (Vector.fromList [ BoxChild defaultBoxChildProperties (label t) | t <- ts ])
@@ -726,7 +726,7 @@ emitting markup = do
     widgets <- descendants widget'
     buttons <- traverse (Gtk.castTo Gtk.ToggleButton) widgets
     case mapMaybe id buttons of
-      (button : _) -> Gtk.toggleButtonSetActive button True
+      (pressed : _) -> Gtk.toggleButtonSetActive pressed True
       []           -> fail "no button in the markup"
   runUI (cancel sub)
   atomically (flushTBQueue received)

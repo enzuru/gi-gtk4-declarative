@@ -41,7 +41,7 @@ view' State {..} =
 
 update' :: State -> Event -> Transition State Event
 update' State {..} Incr = Transition State { count = count + 1 } none
-update' State {..} Closed = Exit
+update' _ Closed = Exit
 
 main :: IO ()
 main = void $ run defaultApp { view         = view'

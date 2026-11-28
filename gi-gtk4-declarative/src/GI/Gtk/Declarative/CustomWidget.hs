@@ -119,8 +119,7 @@ instance
                 internalState' <- case p of
                   CustomModify f ->
                     f =<< Gtk.unsafeCastTo (customWidget new) widget'
-                  CustomKeep    -> pure (stateTreeCustomState node)
-                  CustomReplace -> pure (stateTreeCustomState node) -- already handled above
+                  CustomKeep -> pure (stateTreeCustomState node)
                 return
                   (SomeState
                     (StateTreeWidget node

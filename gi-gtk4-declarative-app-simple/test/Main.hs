@@ -3,14 +3,13 @@ module Main where
 import           Control.Concurrent            (newEmptyMVar, putMVar,
                                                 takeMVar, threadDelay)
 import qualified Control.Concurrent.Async      as Async
-import           Control.Monad                 (forever, void)
+import           Control.Monad                 (forever)
 import           Data.Bifunctor                (bimap)
 import           Data.Foldable                 (traverse_)
 import           Data.IORef
 import qualified Data.List                     as List
 import qualified Data.Text                     as Text
 import qualified GI.GLib                       as GLib
-import qualified GI.GLib.Constants             as GLib
 import qualified GI.Gio                        as Gio
 import qualified GI.Gtk                        as Gtk
 import           GI.Gtk.Declarative
@@ -102,8 +101,8 @@ main = hspec $ do
       application <- Gtk.applicationNew
         (Just "dev.gigtk4declarative.test.replacing")
         [Gio.ApplicationFlagsNonUnique]
-      before <- newIORef []
-      after  <- newIORef []
+      beforeRun <- newIORef []
+      afterRun  <- newIORef []
       _      <- Gtk.on application #activate $ do
         void $ startInApplication
           application
@@ -115,11 +114,11 @@ main = hspec $ do
                 writeIORef cell =<< Gtk.applicationGetWindows application
                 pure False
               )
-        record before 200
-        record after 800
+        record beforeRun 200
+        record afterRun 800
       _        <- Gio.applicationRun application (Just [])
-      first    <- readIORef before
-      second   <- readIORef after
+      first    <- readIORef beforeRun
+      second   <- readIORef afterRun
       leftOver <- Gtk.applicationGetWindows application
       length first `shouldBe` 1
       length second `shouldBe` 1
@@ -392,7 +391,7 @@ data SubsEvent
 subsUpdate :: SubsState -> SubsEvent -> Transition SubsState SubsEvent
 subsUpdate state = \case
   Want names  -> Transition state { wanted = names } none
-  Listened it -> Transition state { listened = listened state <> [it] } none
+  Listened said -> Transition state { listened = listened state <> [said] } none
   StopSubs    -> Exit
 
 -- | The state of the app that runs jobs: what they sent back.

@@ -8,7 +8,6 @@
 -- which is what these check.
 module GI.Gtk.Declarative.ReferenceTest where
 
-import           Control.Exception.Safe         ( bracket )
 import           Control.Monad                  ( join )
 import           Data.Maybe                     ( isJust )
 import           Data.Text                      ( Text )

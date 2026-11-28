@@ -8,7 +8,6 @@ module Columns where
 
 import           Control.Monad                  ( void )
 import           Data.Text                      ( Text )
-import qualified Data.Text                     as Text
 import           Data.Vector                    ( Vector )
 import qualified Data.Vector                   as Vector
 import           GI.Gtk                         ( Box(..)

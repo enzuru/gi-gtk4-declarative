@@ -21,7 +21,6 @@ import           Hedgehog                hiding ( label )
 import           Data.Vector                    ( Vector )
 import           GI.Gtk.Declarative
 import           GI.Gtk.Declarative.EventSource
-import           GI.Gtk.Declarative.MenuModel
 import           GI.Gtk.Declarative.ModelView.ColumnView
                                                 ( ColumnViewParams(..)
                                                 , column

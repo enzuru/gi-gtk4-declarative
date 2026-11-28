@@ -133,8 +133,8 @@ pageLabels view = do
 -- does. No render follows it.
 selectPage :: Adw.TabView -> Int32 -> IO ()
 selectPage view position = do
-  page <- Adw.tabViewGetNthPage view position
-  Adw.tabViewSetSelectedPage view page
+  chosen <- Adw.tabViewGetNthPage view position
+  Adw.tabViewSetSelectedPage view chosen
 
 -- | The same, for a test that is not already on the main loop's
 -- thread. Calling this from inside an action that 'renderTabs' runs
@@ -206,11 +206,8 @@ prop_a_tab_whose_widget_is_replaced_keeps_its_place =
               }
       (window, state, view) <- openView labels
       _                     <- runUI (patch' state labels mixed)
-      result                <- runUI $ do
-        titles'   <- pageTitles view
-        children  <- pageChildren view
-        buttons   <- traverse (Gtk.castTo Gtk.ToggleButton) children
-        pure (titles', map (maybe "other" (const "button")) buttons)
+      result                <- runUI
+        ((,) <$> pageTitles view <*> kindsOf view)
       runUI (Gtk.windowDestroy window)
       pure result
     titles === ["First", "Second"]
@@ -658,11 +655,7 @@ prop_a_page_replaced_while_away_keeps_its_place = withTests 1 . property $ do
     (window, state, view) <- openView labels
     _      <- runUI (patch' state labels mixed)
     selectFromTheTab view 1
-    result <- runUI $ do
-      titles'  <- pageTitles view
-      children <- pageChildren view
-      buttons  <- traverse (Gtk.castTo Gtk.ToggleButton) children
-      pure (titles', map (maybe "other" (const "button")) buttons)
+    result <- runUI ((,) <$> pageTitles view <*> kindsOf view)
     runUI (Gtk.windowDestroy window)
     pure result
   titles === ["First", "Second"]

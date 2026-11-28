@@ -154,13 +154,13 @@ prop_every_single_child_widget_takes_a_child = withTests 1 . property $ do
 -- the dialog is presented, which is libadwaita's business rather than
 -- this library's.
 prop_a_dialog_takes_a_child = withTests 1 . property $ do
-  inside <- evalIO $ render
+  held <- evalIO $ render
     [bin Adw.Dialog [] (label "in the dialog")]
     (\view -> do
       dialog <- Gtk.unsafeCastTo Adw.Dialog view
       traverse labelOf =<< Adw.dialogGetChild dialog
     )
-  inside === Just "in the dialog"
+  held === Just "in the dialog"
 
 -- * The bars of a toolbar view
 
@@ -240,8 +240,8 @@ prop_a_split_view_holds_its_two_pages = withTests 1 . property $ do
 -- widget in a slot.
 prop_a_split_view_page_is_patched = withTests 1 . property $ do
   title <- evalIO $ render
-    [ widget Adw.NavigationSplitView [splitViewSidebar (page "Tools")]
-    , widget Adw.NavigationSplitView [splitViewSidebar (page "Toolchains")]
+    [ widget Adw.NavigationSplitView [splitViewSidebar (navPage "Tools")]
+    , widget Adw.NavigationSplitView [splitViewSidebar (navPage "Toolchains")]
     ]
     (\view -> do
       split <- Gtk.unsafeCastTo Adw.NavigationSplitView view
@@ -250,8 +250,8 @@ prop_a_split_view_page_is_patched = withTests 1 . property $ do
     )
   title === Just "Toolchains"
  where
-  page :: Text -> Widget ()
-  page t = bin Adw.NavigationPage [#title := t] (label "body")
+  navPage :: Text -> Widget ()
+  navPage t = bin Adw.NavigationPage [#title := t] (label "body")
 
 -- | An overlay split view is the same shape and takes plain widgets.
 prop_an_overlay_split_view_holds_its_two_sides = withTests 1 . property $ do

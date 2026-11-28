@@ -32,7 +32,6 @@ import           GI.Gtk.Declarative
 import           GI.Gtk.Declarative.EventSource
 import           GI.Gtk.Declarative.ModelView.ColumnView
                                                 ( Column(..)
-                                                , ColumnViewParams(..)
                                                 , column
                                                 , columnView
                                                 , defaultColumnViewParams
@@ -615,15 +614,16 @@ countControllers widget' =
 -- nothing is emitted. A spreadsheet wants this: what is selected there
 -- is a cell, which the program draws itself.
 prop_a_view_that_selects_nothing_selects_nothing = withTests 1 . property $ do
-  (selectedRow, events) <- evalIO (selectThroughAction (unselectableRows rows'))
-  selectedRow === False
+  (wasSelected, events) <- evalIO
+    (selectThroughAction (unselectableRows rows'))
+  wasSelected === False
   events === []
 
 -- | The same view, with the selection left as it comes, selects.
 prop_a_view_that_selects_one_selects_it = withTests 1 . property $ do
-  (selectedRow, events) <- evalIO
+  (wasSelected, events) <- evalIO
     (selectThroughAction (selectableRows rows' Nothing))
-  selectedRow === True
+  wasSelected === True
   events === [Selected 1]
 
 rows' :: Vector Text
